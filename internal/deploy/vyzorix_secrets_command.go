@@ -14,7 +14,7 @@ import (
 
 // The secret surface (§9b.6). A value enters on `set` and leaves on no CLI call:
 // the device fetches its own ciphertext, wrapped to its key. `list` shows names
-// and generations, which is what an operator needs to confirm the right thing is
+// and generations, which is what a user needs to confirm the right thing is
 // set.
 
 // setSecretRequest is the POST body the server expects.

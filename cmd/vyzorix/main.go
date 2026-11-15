@@ -78,7 +78,7 @@ func runLogin(ctx context.Context, args []string, stdout, stderr *os.File) int {
 	server := fs.String("server", "", "server base URL (or VYZORIX_SERVER)")
 	org := fs.String("org", "", "organization id (or VYZORIX_ORG)")
 	device := fs.String("device", "", "optional device id, to show its tier")
-	apiKey := fs.String("api-key", "", "operator API key (or VYZORIX_API_KEY)")
+	apiKey := fs.String("api-key", "", "user API key (or VYZORIX_API_KEY)")
 	credential := fs.String("deploy-credential", "", "device-scoped CI token (or VYZORIX_DEPLOY_CREDENTIAL)")
 
 	if err := fs.Parse(args); err != nil {
@@ -651,7 +651,7 @@ func usage(out *os.File) {
   Environment:
     VYZORIX_SERVER              server base URL
     VYZORIX_ORG                 organization id
-    VYZORIX_API_KEY             operator API key (reaches many devices)
+    VYZORIX_API_KEY             user API key (reaches many devices)
     VYZORIX_DEPLOY_CREDENTIAL   device-scoped CI token (reaches one device)
     VYZORIX_CONFIG              config file path (default ~/.config/vyzorix/config.toml)
     VYZORIX_BUILDER             path to vyzorix-builder

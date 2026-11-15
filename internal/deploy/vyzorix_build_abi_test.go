@@ -17,7 +17,7 @@ func deviceServer(t *testing.T, abis []string) *httptest.Server {
 
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(Identity{
-			OperatorName: "Ada",
+			UserName: "Ada",
 			Role:         "operator",
 			OrgID:        "org_01H",
 			Device:       &IdentityDev{ID: "d_01H", Name: "Pixel", SupportedABIs: abis},

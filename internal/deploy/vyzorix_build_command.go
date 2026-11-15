@@ -161,14 +161,14 @@ func (c *Client) Build(ctx context.Context, recipeData []byte, opts BuildOptions
 
 	// A dry run publishes nothing, so the artifacts carry no url or digest and a
 	// manifest rendered from them would be invalid. Report the plan and stop,
-	// rather than overwrite the operator's manifest with placeholders.
+	// rather than overwrite the user's manifest with placeholders.
 	if opts.DryRun {
 		return &BuildOutcome{Artifacts: result.Artifacts, DryRun: true}, nil
 	}
 
 	// A dry run publishes nothing, so the artifacts carry no url or digest and a
 	// manifest rendered from them would be invalid. Report the plan and stop,
-	// rather than overwrite the operator's manifest with placeholders.
+	// rather than overwrite the user's manifest with placeholders.
 	if opts.DryRun {
 		return &BuildOutcome{Artifacts: result.Artifacts, DryRun: true}, nil
 	}
@@ -194,7 +194,7 @@ func (c *Client) Build(ctx context.Context, recipeData []byte, opts BuildOptions
 }
 
 // resolveABIs is the target set the builder must produce: the recipe's `abi`, or
-// the device's own ABIs, read from the server so an operator never guesses.
+// the device's own ABIs, read from the server so a user never guesses.
 //
 // When the recipe sets `abi` AND a device is named, the two are checked against
 // each other: building for an ABI the device does not run is refused here rather

@@ -30,7 +30,7 @@ func identityServer(t *testing.T) (*httptest.Server, *string) {
 		presented = r.Header.Get("X-API-Key")
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"operatorName": "Ada Lovelace",
+			"userName": "Ada Lovelace",
 			"email":        "ada@example.test",
 			"role":         "admin",
 			"orgId":        "org_01H",

@@ -12,7 +12,7 @@ import (
 // Identity is who the credential authenticates as, as the server reports it. The
 // device half is present only when a device was named.
 type Identity struct {
-	OperatorName string       `json:"operatorName"`
+	UserName string       `json:"userName"`
 	Email        string       `json:"email"`
 	Role         string       `json:"role"`
 	OrgID        string       `json:"orgId"`
@@ -21,7 +21,7 @@ type Identity struct {
 }
 
 // IdentityDev is the device half of an Identity. SupportedABIs is what the device
-// reported at enroll; the build command targets it without the operator naming it.
+// reported at enroll; the build command targets it without the user naming it.
 type IdentityDev struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
@@ -49,9 +49,9 @@ func (c *Client) Whoami(ctx context.Context, device string) (*Identity, error) {
 // PrintIdentity renders an identity: the operator, the org, and the device when
 // one was named.
 func PrintIdentity(p *ui.Printer, id *Identity) {
-	name := id.OperatorName
+	name := id.UserName
 	if name == "" {
-		name = "(unnamed operator)"
+		name = "(unnamed user)"
 	}
 
 	role := id.Role

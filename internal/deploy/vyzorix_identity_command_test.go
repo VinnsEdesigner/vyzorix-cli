@@ -11,9 +11,9 @@ import (
 	"github.com/VinnsEdesigner/vyzorix-cli/internal/ui"
 )
 
-// TestWhoami_ReportsOperatorRoleOrgAndTier pins the shape login and whoami read:
-// the operator, the role, the org, and — when a device is named — its tier.
-func TestWhoami_ReportsOperatorRoleOrgAndTier(t *testing.T) {
+// TestWhoami_ReportsUserRoleOrgAndTier pins the shape login and whoami read:
+// the user, the role, the org, and — when a device is named — its tier.
+func TestWhoami_ReportsUserRoleOrgAndTier(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/deploy/whoami" {
 			t.Errorf("path = %q, want /v1/deploy/whoami", r.URL.Path)
@@ -28,7 +28,7 @@ func TestWhoami_ReportsOperatorRoleOrgAndTier(t *testing.T) {
 		}
 
 		_ = json.NewEncoder(w).Encode(Identity{
-			OperatorName: "Ada Lovelace",
+			UserName: "Ada Lovelace",
 			Email:        "ada@example.test",
 			Role:         "admin",
 			OrgID:        "org_01H",
@@ -45,8 +45,8 @@ func TestWhoami_ReportsOperatorRoleOrgAndTier(t *testing.T) {
 		t.Fatalf("Whoami: %v", err)
 	}
 
-	if identity.OperatorName != "Ada Lovelace" {
-		t.Errorf("operatorName = %q", identity.OperatorName)
+	if identity.UserName != "Ada Lovelace" {
+		t.Errorf("userName = %q", identity.UserName)
 	}
 
 	if identity.Role != "admin" {
@@ -68,7 +68,7 @@ func TestPrintIdentity_ShowsUserRoleOrgAndTier(t *testing.T) {
 	var out strings.Builder
 
 	PrintIdentity(ui.New(&out), &Identity{
-		OperatorName: "Ada Lovelace",
+		UserName: "Ada Lovelace",
 		Role:         "admin",
 		OrgName:      "Acme Devices",
 		Device:       &IdentityDev{ID: "d_01H", Name: "Pixel", Tier: "rooted"},
