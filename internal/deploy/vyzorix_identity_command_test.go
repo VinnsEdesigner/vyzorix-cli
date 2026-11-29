@@ -29,11 +29,11 @@ func TestWhoami_ReportsUserRoleOrgAndTier(t *testing.T) {
 
 		_ = json.NewEncoder(w).Encode(Identity{
 			UserName: "Ada Lovelace",
-			Email:        "ada@example.test",
-			Role:         "admin",
-			OrgID:        "org_01H",
-			OrgName:      "Acme Devices",
-			Device:       &IdentityDev{ID: "d_01H", Name: "Pixel", Tier: "rooted"},
+			Email:    "ada@example.test",
+			Role:     "admin",
+			OrgID:    "org_01H",
+			OrgName:  "Acme Devices",
+			Device:   &IdentityDev{ID: "d_01H", Name: "Pixel", Tier: "rooted"},
 		})
 	}))
 	defer server.Close()
@@ -69,9 +69,9 @@ func TestPrintIdentity_ShowsUserRoleOrgAndTier(t *testing.T) {
 
 	PrintIdentity(ui.New(&out), &Identity{
 		UserName: "Ada Lovelace",
-		Role:         "admin",
-		OrgName:      "Acme Devices",
-		Device:       &IdentityDev{ID: "d_01H", Name: "Pixel", Tier: "rooted"},
+		Role:     "admin",
+		OrgName:  "Acme Devices",
+		Device:   &IdentityDev{ID: "d_01H", Name: "Pixel", Tier: "rooted"},
 	})
 
 	printed := out.String()

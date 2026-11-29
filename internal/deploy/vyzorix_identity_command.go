@@ -13,11 +13,11 @@ import (
 // device half is present only when a device was named.
 type Identity struct {
 	UserName string       `json:"userName"`
-	Email        string       `json:"email"`
-	Role         string       `json:"role"`
-	OrgID        string       `json:"orgId"`
-	OrgName      string       `json:"orgName"`
-	Device       *IdentityDev `json:"device,omitempty"`
+	Email    string       `json:"email"`
+	Role     string       `json:"role"`
+	OrgID    string       `json:"orgId"`
+	OrgName  string       `json:"orgName"`
+	Device   *IdentityDev `json:"device,omitempty"`
 }
 
 // IdentityDev is the device half of an Identity. SupportedABIs is what the device

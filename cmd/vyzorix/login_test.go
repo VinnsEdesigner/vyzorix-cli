@@ -31,11 +31,11 @@ func identityServer(t *testing.T) (*httptest.Server, *string) {
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"userName": "Ada Lovelace",
-			"email":        "ada@example.test",
-			"role":         "admin",
-			"orgId":        "org_01H",
-			"orgName":      "Acme Devices",
-			"device":       map[string]string{"id": "d_01H", "name": "Pixel", "tier": "rooted"},
+			"email":    "ada@example.test",
+			"role":     "admin",
+			"orgId":    "org_01H",
+			"orgName":  "Acme Devices",
+			"device":   map[string]string{"id": "d_01H", "name": "Pixel", "tier": "rooted"},
 		})
 	}))
 

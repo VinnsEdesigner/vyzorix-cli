@@ -54,6 +54,10 @@ func run(args []string, stdout, stderr *os.File) int {
 		return runBuild(ctx, args[1:], stdout, stderr)
 	case "secrets":
 		return runSecrets(ctx, args[1:], stdout, stderr)
+	case "instance-role":
+		return runInstanceRole(ctx, args[1:], stdout, stderr)
+	case "instance-admins":
+		return runInstanceAdmins(ctx, args[1:], stdout, stderr)
 	case "-v", "--version", "version":
 		_, _ = fmt.Fprintf(stdout, "vyzorix %s\n", version)
 
@@ -594,6 +598,138 @@ func requireDeploy(server, org, device string, auth deploycli.Auth) error {
 	return nil
 }
 
+// runInstanceRole grants or revokes deployment-wide authority.
+//
+// It calls the server rather than the database: the server owns the rules (no
+// self-changes, never the last admin) and audits the change with the caller's
+// identity, which a direct database edit could not do. When no server can answer
+// because no admin is left, the deployment is recovered declaratively with
+// VYZORIX_INSTANCE_ADMINS on the server, which is reconciled at boot.
+func runInstanceRole(ctx context.Context, args []string, stdout, stderr *os.File) int {
+	fs := flag.NewFlagSet("instance-role", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	server := fs.String("server", "", "server base URL (or VYZORIX_SERVER)")
+	org := fs.String("org", "", "organization id (or VYZORIX_ORG)")
+	email := fs.String("email", "", "email address of the user")
+	name := fs.String("name", "", "the user's display name (required with --email: the lookup needs both)")
+	id := fs.String("id", "", "user id of the user (alternative to --email)")
+	role := fs.String("role", "", "instance_admin or none")
+
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+
+	if *role == "" {
+		ui.New(stderr).Error("--role is required (instance_admin or none)")
+
+		return exitUsage
+	}
+
+	if (*email == "") == (*id == "") {
+		ui.New(stderr).Error("pass exactly one of --email or --id")
+
+		return exitUsage
+	}
+
+	// The lookup needs both facts, so a request naming only the address cannot resolve.
+	if *email != "" && *name == "" {
+		ui.New(stderr).Error("--name is required with --email: the lookup needs both to identify the account")
+
+		return exitUsage
+	}
+
+	parsed, err := deploycli.ParseInstanceRole(*role)
+	if err != nil {
+		ui.New(stderr).Error("%s", err)
+
+		return exitUsage
+	}
+
+	base, orgID, auth, ok := resolveSettings(*server, *org, stderr)
+	if !ok {
+		return exitUsage
+	}
+
+	if err := requireAuth(base, orgID, auth); err != nil {
+		ui.New(stderr).Error("%s", err)
+
+		return exitUsage
+	}
+
+	client := deploycli.NewClient(base, orgID, auth)
+	printer := ui.New(stdout)
+
+	target := *id
+	if *email != "" {
+		// The endpoint takes an id, so an address is resolved first. A missing
+		// account is reported as such rather than as a failed write.
+		resolved, err := client.FindUserIDByEmail(ctx, *email, *name)
+		if err != nil {
+			return reportError(err, stderr)
+		}
+
+		target = resolved
+	}
+
+	printer.Step("Setting instance role for %s to %s", target, parsed)
+
+	if err := client.SetInstanceRole(ctx, target, parsed); err != nil {
+		return reportError(err, stderr)
+	}
+
+	printer.Success("Instance role updated")
+
+	return exitOK
+}
+
+// runInstanceAdmins lists the deployment's administrators, so an operator can see
+// the state they are about to change.
+func runInstanceAdmins(ctx context.Context, args []string, stdout, stderr *os.File) int {
+	fs := flag.NewFlagSet("instance-admins", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	server := fs.String("server", "", "server base URL (or VYZORIX_SERVER)")
+	org := fs.String("org", "", "organization id (or VYZORIX_ORG)")
+
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+
+	base, orgID, auth, ok := resolveSettings(*server, *org, stderr)
+	if !ok {
+		return exitUsage
+	}
+
+	if err := requireAuth(base, orgID, auth); err != nil {
+		ui.New(stderr).Error("%s", err)
+
+		return exitUsage
+	}
+
+	client := deploycli.NewClient(base, orgID, auth)
+	printer := ui.New(stdout)
+
+	admins, err := client.ListInstanceAdmins(ctx)
+	if err != nil {
+		return reportError(err, stderr)
+	}
+
+	if len(admins) == 0 {
+		printer.Detail("no instance admins")
+
+		return exitOK
+	}
+
+	printer.Step("%d instance admin(s)", len(admins))
+
+	for _, a := range admins {
+		printer.Detail("%s  %s", a.Email, a.ID)
+	}
+
+	return exitOK
+}
+
 // parseInterspersed parses flags that may be interleaved with positional
 // arguments. The flag package stops at the first positional argument, but the
 // contract documents `secrets set <app> KEY=VALUE --device <id>` (§9b.6), so the
@@ -637,6 +773,8 @@ func usage(out *os.File) {
     vyzorix secrets set   --device DEV <app> KEY=VALUE
     vyzorix secrets list  --device DEV <app>
     vyzorix secrets unset --device DEV <app> KEY
+    vyzorix instance-admins
+    vyzorix instance-role  --email EMAIL --name NAME --role instance_admin|none
 
   Run vyzorix login once. It saves the server, the org and the credential, so
   deploy and secrets need only the device. A flag or an environment variable
@@ -645,6 +783,12 @@ func usage(out *os.File) {
   'vyzorix build' delegates to vyzorix-builder (found via $VYZORIX_BUILDER or on
   PATH) to compile and publish the recipe's artifacts, then renders the manifest
   from what it produced. 'vyzorix deploy --build' runs both.
+
+  'vyzorix instance-role' grants or revokes deployment-wide authority. It calls the
+  server, which owns the rules: you cannot change your own role, and the last
+  instance admin cannot be removed. When no server can answer because no admin is
+  left, recover with VYZORIX_INSTANCE_ADMINS on the server, or the API binary's
+  'instance-role' command, which edits the database directly.
 
   Flags come before the positional arguments.
 
