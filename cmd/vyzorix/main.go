@@ -55,6 +55,8 @@ func run(args []string, stdout, stderr *os.File) int {
 		return runBuild(ctx, args[1:], stdout, stderr)
 	case "secrets":
 		return runSecrets(ctx, args[1:], stdout, stderr)
+	case "docker":
+		return runDocker(ctx, args[1:], stdout, stderr)
 	case "instance-role":
 		return runInstanceRole(ctx, args[1:], stdout, stderr)
 	case "instance-admins":
@@ -768,7 +770,8 @@ func runDocker(ctx context.Context, args []string, stdout, stderr *os.File) int 
 	device := fs.String("device", "", "target device id (required)")
 	server := fs.String("server", "", "server base URL (or VYZORIX_SERVER)")
 	org := fs.String("org", "", "organization id (or VYZORIX_ORG)")
-	wait := fs.Bool("wait", true, "wait until the device reports ready")
+	wait := fs.Bool("wait", true, "wait until the device reports ready (see --no-wait)")
+	noWait := fs.Bool("no-wait", false, "return as soon as the server accepts the toggle")
 	timeout := fs.Int("timeout", 900, "seconds to wait when --wait")
 
 	rest, err := parseInterspersed(fs, args)
@@ -827,7 +830,7 @@ func runDocker(ctx context.Context, args []string, stdout, stderr *os.File) int 
 	}
 	printDockerState(printer, *device, state)
 
-	if !enabled || !*wait {
+	if !enabled || !*wait || *noWait {
 		return exitOK
 	}
 
