@@ -57,6 +57,8 @@ func run(args []string, stdout, stderr *os.File) int {
 		return runSecrets(ctx, args[1:], stdout, stderr)
 	case "docker":
 		return runDocker(ctx, args[1:], stdout, stderr)
+	case "shell":
+		return runShell(ctx, args[1:], stdout, stderr)
 	case "instance-role":
 		return runInstanceRole(ctx, args[1:], stdout, stderr)
 	case "instance-admins":
@@ -900,6 +902,139 @@ func printDockerState(printer *ui.Printer, device string, state *deploycli.Docke
 	}
 }
 
+// runShell toggles the device's wireless-debugging shell and waits for it.
+//
+// The device pairs with the one-time code the user reads from Settings → Wireless
+// debugging, discovers the pairing/connect ports over mDNS, and verifies with
+// `adb shell echo`. `ready` means a verified shell exists (tier 2: uid 2000, not
+// root). A re-enable needs no code: the pairing key stays on the device.
+func runShell(ctx context.Context, args []string, stdout, stderr *os.File) int {
+	fs := flag.NewFlagSet("shell", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	device := fs.String("device", "", "target device id (required)")
+	server := fs.String("server", "", "server base URL (or VYZORIX_SERVER)")
+	org := fs.String("org", "", "organization id (or VYZORIX_ORG)")
+	code := fs.String("code", "", "pairing code from the Wireless debugging dialog (first setup)")
+	host := fs.String("host", "", "optional ip or ip:port when mDNS cannot find the device")
+	wait := fs.Bool("wait", true, "wait until the device reports ready (see --no-wait)")
+	noWait := fs.Bool("no-wait", false, "return as soon as the server accepts the toggle")
+	timeout := fs.Int("timeout", 900, "seconds to wait when --wait")
+
+	rest, err := parseInterspersed(fs, args)
+	if err != nil {
+		return exitUsage
+	}
+	if len(rest) != 1 {
+		_, _ = fmt.Fprintln(stderr, "usage: vyzorix shell --device <id> on|off|status [--code N] [--host ip:port]")
+		_, _ = fmt.Fprintln(stderr, "       on      pair (first time) and switch the shell tier on")
+		_, _ = fmt.Fprintln(stderr, "       off     switch it off; the pairing key is kept")
+		_, _ = fmt.Fprintln(stderr, "       status  what the server last heard from the device")
+
+		return exitUsage
+	}
+	action := rest[0]
+
+	base, orgID, auth, ok := resolveSettings(*server, *org, stderr)
+	if !ok {
+		return exitUsage
+	}
+	if err := requireDeploy(base, orgID, *device, auth); err != nil {
+		ui.New(stderr).Error("%s", err)
+
+		return exitUsage
+	}
+
+	client := deploycli.NewClient(base, orgID, auth)
+	printer := ui.New(stdout)
+
+	switch action {
+	case "status":
+		state, err := client.ShellStatus(ctx, *device)
+		if err != nil {
+			ui.New(stderr).Error("%s", err)
+
+			return exitRefused
+		}
+		printShellState(printer, *device, state)
+
+		return exitOK
+	case "on", "off":
+	default:
+		ui.New(stderr).Error("unknown shell action %q: use on, off or status", action)
+
+		return exitUsage
+	}
+
+	enabled := action == "on"
+	printer.Step("%s the shell on %s", actionLabel(enabled), *device)
+	state, err := client.SetShell(ctx, *device, enabled, *code, *host)
+	if err != nil {
+		ui.New(stderr).Error("%s", err)
+
+		return exitRefused
+	}
+	printShellState(printer, *device, state)
+
+	if !enabled || !*wait || *noWait {
+		return exitOK
+	}
+
+	deadline := time.Now().Add(time.Duration(*timeout) * time.Second)
+	last := state.State
+	for time.Now().Before(deadline) {
+		time.Sleep(3 * time.Second)
+
+		state, err = client.ShellStatus(ctx, *device)
+		if err != nil {
+			ui.New(stderr).Error("%s", err)
+
+			return exitRefused
+		}
+		if state.State != last {
+			printer.Step("shell: %s", state.State)
+			last = state.State
+		}
+
+		switch state.State {
+		case "ready":
+			printShellState(printer, *device, state)
+			printer.Success("shell is ready on %s", *device)
+
+			return exitOK
+		case "failed":
+			printShellState(printer, *device, state)
+			ui.New(stderr).Error("shell setup failed: %s", state.FailureReason)
+
+			return exitRefused
+		case "cancelled", "disabled":
+			printShellState(printer, *device, state)
+
+			return exitRefused
+		}
+	}
+
+	ui.New(stderr).Error("timed out after %ds waiting for the shell; run `vyzorix shell --device %s status`", *timeout, *device)
+
+	return exitRefused
+}
+
+// printShellState prints what the server knows, including the device's own words
+// when a step failed.
+func printShellState(printer *ui.Printer, device string, state *deploycli.ShellState) {
+	printer.Fields([][2]string{
+		{"device", device},
+		{"shell", state.State},
+		{"enabled", fmt.Sprintf("%t", state.Enabled)},
+	})
+	if state.Result != "" {
+		printer.Detail("%s", state.Result)
+	}
+	if state.FailureReason != "" {
+		printer.Detail("%s", state.FailureReason)
+	}
+}
+
 func usage(out *os.File) {
 	_, _ = fmt.Fprint(out, `Vyzorix Deploy CLI - push manifests and secrets to your fleet
 
@@ -921,6 +1056,7 @@ func usage(out *os.File) {
     vyzorix secrets list  --device DEV <app>
     vyzorix secrets unset --device DEV <app> KEY
     vyzorix docker  --device DEV on|off|status [--no-wait]
+    vyzorix shell   --device DEV on|off|status [--code N] [--host ip:port]
     vyzorix instance-admins
     vyzorix instance-role  --email EMAIL --name NAME --role instance_admin|none
 
@@ -937,6 +1073,13 @@ func usage(out *os.File) {
   installs them and switches docker on. The command waits until the server reports
   the device ready, so when it returns you can open a terminal and run docker ps.
   'off' reverses the setting, and 'status' prints what the server last heard.
+
+  'vyzorix shell on' switches the device's wireless-debugging shell tier on. Enable
+  Developer options → Wireless debugging, open "Pair device with pairing code", and
+  pass the code once: the device discovers the pairing and connect ports over mDNS,
+  pairs, connects and verifies with adb shell. Tier 2 is a uid-2000 shell (pm, am,
+  dumpsys, the full logcat) — not root, which stays tier 3. A re-enable needs no
+  code, and when the shell is ready SHELL_EXEC commands run through it.
 
   'vyzorix instance-role' grants or revokes deployment-wide authority. It calls the
   server, which owns the rules: you cannot change your own role, and the last
