@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/VinnsEdesigner/vyzorix-cli/internal/config"
 	deploycli "github.com/VinnsEdesigner/vyzorix-cli/internal/deploy"
@@ -753,6 +754,149 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// runDocker toggles the device's docker runtime, and waits for it.
+//
+// The server owns the work: PUT /v1/device/:imei/docker dispatches DOCKER_ENABLE or
+// DOCKER_DISABLE, and the device downloads the on-demand assets (gVisor, the docker
+// CLI and its engine), installs them and writes the setting. The CLI polls the
+// read half until the device reports ready, so "docker is ready" is the server's
+// answer and not an assumption.
+func runDocker(ctx context.Context, args []string, stdout, stderr *os.File) int {
+	fs := flag.NewFlagSet("docker", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	device := fs.String("device", "", "target device id (required)")
+	server := fs.String("server", "", "server base URL (or VYZORIX_SERVER)")
+	org := fs.String("org", "", "organization id (or VYZORIX_ORG)")
+	wait := fs.Bool("wait", true, "wait until the device reports ready")
+	timeout := fs.Int("timeout", 900, "seconds to wait when --wait")
+
+	rest, err := parseInterspersed(fs, args)
+	if err != nil {
+		return exitUsage
+	}
+	if len(rest) != 1 {
+		_, _ = fmt.Fprintln(stderr, "usage: vyzorix docker --device <id> on|off|status [--no-wait]")
+		_, _ = fmt.Fprintln(stderr, "       on    install gVisor + the engine and switch docker on")
+		_, _ = fmt.Fprintln(stderr, "       off   switch it off")
+		_, _ = fmt.Fprintln(stderr, "       status  what the server last heard from the device")
+
+		return exitUsage
+	}
+	action := rest[0]
+
+	base, orgID, auth, ok := resolveSettings(*server, *org, stderr)
+	if !ok {
+		return exitUsage
+	}
+	if err := requireDeploy(base, orgID, *device, auth); err != nil {
+		ui.New(stderr).Error("%s", err)
+
+		return exitUsage
+	}
+
+	client := deploycli.NewClient(base, orgID, auth)
+	printer := ui.New(stdout)
+
+	switch action {
+	case "status":
+		state, err := client.DockerStatus(ctx, *device)
+		if err != nil {
+			ui.New(stderr).Error("%s", err)
+
+			return exitRefused
+		}
+
+		printDockerState(printer, *device, state)
+
+		return exitOK
+	case "on", "off":
+	default:
+		ui.New(stderr).Error("unknown docker action %q: use on, off or status", action)
+
+		return exitUsage
+	}
+
+	enabled := action == "on"
+	printer.Step("%s docker on %s", actionLabel(enabled), *device)
+	state, err := client.SetDocker(ctx, *device, enabled)
+	if err != nil {
+		ui.New(stderr).Error("%s", err)
+
+		return exitRefused
+	}
+	printDockerState(printer, *device, state)
+
+	if !enabled || !*wait {
+		return exitOK
+	}
+
+	// The device reports `provisioning` while it installs; only `ready` means the
+	// next terminal has docker.
+	deadline := time.Now().Add(time.Duration(*timeout) * time.Second)
+	last := state.State
+	for time.Now().Before(deadline) {
+		time.Sleep(3 * time.Second)
+
+		state, err = client.DockerStatus(ctx, *device)
+		if err != nil {
+			ui.New(stderr).Error("%s", err)
+
+			return exitRefused
+		}
+
+		if state.State != last {
+			printer.Step("docker: %s", state.State)
+			last = state.State
+		}
+
+		switch state.State {
+		case "ready":
+			printDockerState(printer, *device, state)
+			printer.Success("docker is ready on %s", *device)
+
+			return exitOK
+		case "failed":
+			printDockerState(printer, *device, state)
+			ui.New(stderr).Error("provisioning failed: %s", state.FailureReason)
+
+			return exitRefused
+		case "cancelled", "disabled":
+			printDockerState(printer, *device, state)
+
+			return exitRefused
+		}
+	}
+
+	ui.New(stderr).Error("timed out after %ds waiting for docker; run `vyzorix docker --device %s status`", *timeout, *device)
+
+	return exitRefused
+}
+
+func actionLabel(enabled bool) string {
+	if enabled {
+		return "Enabling"
+	}
+
+	return "Disabling"
+}
+
+// printDockerState prints what the server knows, including the device's own words
+// when a step failed.
+func printDockerState(printer *ui.Printer, device string, state *deploycli.DockerState) {
+	printer.Fields([][2]string{
+		{"device", device},
+		{"docker", state.State},
+		{"enabled", fmt.Sprintf("%t", state.Enabled)},
+	})
+	if state.Result != "" {
+		printer.Detail("%s", state.Result)
+	}
+	if state.FailureReason != "" {
+		printer.Detail("%s", state.FailureReason)
+	}
+}
+
 func usage(out *os.File) {
 	_, _ = fmt.Fprint(out, `Vyzorix Deploy CLI - push manifests and secrets to your fleet
 
@@ -773,6 +917,7 @@ func usage(out *os.File) {
     vyzorix secrets set   --device DEV <app> KEY=VALUE
     vyzorix secrets list  --device DEV <app>
     vyzorix secrets unset --device DEV <app> KEY
+    vyzorix docker  --device DEV on|off|status [--no-wait]
     vyzorix instance-admins
     vyzorix instance-role  --email EMAIL --name NAME --role instance_admin|none
 
@@ -783,6 +928,12 @@ func usage(out *os.File) {
   'vyzorix build' delegates to vyzorix-builder (found via $VYZORIX_BUILDER or on
   PATH) to compile and publish the recipe's artifacts, then renders the manifest
   from what it produced. 'vyzorix deploy --build' runs both.
+
+  'vyzorix docker on' installs the docker runtime on the device. Nothing is bundled
+  in the app: the device downloads gVisor and the engine on demand (~90 MB),
+  installs them and switches docker on. The command waits until the server reports
+  the device ready, so when it returns you can open a terminal and run docker ps.
+  'off' reverses the setting, and 'status' prints what the server last heard.
 
   'vyzorix instance-role' grants or revokes deployment-wide authority. It calls the
   server, which owns the rules: you cannot change your own role, and the last
